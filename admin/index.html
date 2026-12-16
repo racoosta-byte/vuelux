@@ -168,14 +168,13 @@ tr.cl{cursor:pointer}tr.cl:hover td{background:var(--surf2)}tr.cl.sel td{backgro
         <div class="box bad hide" id="d-pcerr"></div>
 
         <h2 style="margin-top:18px">📱 Preparar um TPA (terminal de pagamento)</h2>
-        <p class="note">Gera um QR para apontar a câmara do TPA: instala o VueLux (opcional) e ativa-o com a licença deste cliente, o terminal de pagamento e o talão compacto de 58 mm. O QR leva a licença dentro e vale 10 minutos: mostra-o só junto ao TPA. Depois de ativado, o TPA aparece na lista acima (autorizado ou «à espera»).</p>
+        <p class="note">Gera um QR para apontar a câmara do TPA: instala o VueLux e ativa-o com a licença deste cliente, o terminal de pagamento e o talão compacto de 58 mm. O QR vale 10 minutos e vai cifrado: só funciona com o código de 10 dígitos que aparece aqui, e que escreves no TPA. Depois de ativado, o TPA aparece na lista acima (autorizado ou «à espera»). Autorizar o TPA aqui continua a ser o que o deixa trabalhar.</p>
         <div class="row">
           <div class="f"><label for="tp-term">Terminal de pagamento (nome do método no Odoo)</label><input type="text" id="tp-term" maxlength="80" placeholder="Viva TPA 1"></div>
-          <div class="f s"><label for="tp-name">Nome do ecrã</label><input type="text" id="tp-name" maxlength="40" placeholder="TPA 1"></div>
+          <div class="f s"><label for="tp-name">Nome do ecrã</label><input type="text" id="tp-name" maxlength="40" placeholder="automático: TPA 1"></div>
         </div>
         <div class="row">
           <div class="f"><label for="tp-dom">Endereço do Odoo</label><select id="tp-dom"></select></div>
-          <div class="f"><label for="tp-mode">Tipo de QR</label><select id="tp-mode"><option value="install">Instalar e ativar (página de instalação do VueLux)</option><option value="direct">Só ativar (o VueLux já está no TPA)</option></select></div>
           <label style="display:flex;gap:6px;align-items:center;margin:0 0 10px;align-self:flex-end"><input type="checkbox" id="tp-cmp" checked> Talão compacto 58 mm</label>
           <button id="tp-go" style="align-self:flex-end">📱 Gerar QR</button>
         </div>
@@ -183,7 +182,9 @@ tr.cl{cursor:pointer}tr.cl:hover td{background:var(--surf2)}tr.cl.sel td{backgro
         <div id="tp-out" class="hide">
           <div id="tp-qr" style="display:flex;justify-content:center;margin:10px 0"></div>
           <p class="note" id="tp-cd" style="text-align:center;font-weight:700"></p>
-          <div class="row"><button id="tp-copy">📋 Copiar o endereço</button><button id="tp-hide">✖ Esconder o QR</button></div>
+          <p class="note">Mostra o código só depois de o TPA ter lido o QR e o pedir: assim uma foto do ecrã não leva os dois.</p>
+          <p id="tp-code" style="font:700 28px/1.2 ui-monospace,monospace;letter-spacing:.08em;text-align:center;margin:6px 0">••••• •••••</p>
+          <div class="row"><button id="tp-show">👁 Mostrar o código (30 s)</button><button id="tp-copy">📋 Copiar o endereço</button><button id="tp-hide">✖ Esconder o QR</button></div>
           <p class="note" id="tp-help"></p>
         </div>
 
@@ -1393,13 +1394,38 @@ function qrDraw(text, px) {
     return svg;
 }
 function tpaCrc(t) { var x = 0x811c9dc5, i; for (i = 0; i < t.length; i++) { x ^= t.charCodeAt(i); x = Math.imul(x, 0x01000193) >>> 0; } return (x >>> 0).toString(36).padStart(7, '0').slice(-6); }
-function tpaEnc(o) {          // igual ao que o programa lê: v1~licença~terminal~nome~opções~validade(base36, s)~soma
-    var e = function (v) { return encodeURIComponent(String(v || '')).replace(/~/g, '%7E'); };
-    var body = ['v1', String(o.lic || ''), e(o.term), e(o.name), String(o.flags || '').replace(/[^a-z]/g, ''), Math.floor(o.exp / 1000).toString(36)].join('~');
-    return body + '~' + tpaCrc(body);
+// QR cifrado v2 (igual ao do programa): v2~validade(base36,s)~sal(12)+cifra em base64url~soma. AES-GCM, chave PBKDF2(código de 10 dígitos, sal, 250 000), domínio e validade como dados autenticados.
+var TPA_A5 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567', TPA_IT = 250000;
+function tpaU8(t) { return new TextEncoder().encode(String(t)); }
+function tpaB64u(u) { var t = '', i; for (i = 0; i < u.length; i++) t += String.fromCharCode(u[i]); return btoa(t).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+function tpaPack5(t) {
+    var n = t.length, out = new Uint8Array(2 + Math.ceil(n * 5 / 8)), bits = 0, acc = 0, o = 2, i; out[0] = n >> 8; out[1] = n & 255;
+    for (i = 0; i < n; i++) { acc = (acc << 5) | TPA_A5.indexOf(t[i]); bits += 5; while (bits >= 8) { bits -= 8; out[o++] = (acc >> bits) & 255; } acc &= (1 << bits) - 1; }
+    if (bits > 0) out[o++] = (acc << (8 - bits)) & 255;
+    return out;
 }
+function tpaGroup(t) { return (t.match(/.{1,6}/g) || []).join('-'); }
+function tpaNewCode() { var t = '', r, i; while (t.length < 10) { r = crypto.getRandomValues(new Uint8Array(16)); for (i = 0; i < r.length && t.length < 10; i++) if (r[i] < 250) t += String(r[i] % 10); } return t; }
+function tpaFmtCode(c) { c = String(c || '').replace(/\D/g, ''); return c.slice(0, 5) + ' ' + c.slice(5, 10); }
+function tpaKey(code, salt) { return crypto.subtle.importKey('raw', tpaU8(String(code).replace(/\D/g, '')), 'PBKDF2', false, ['deriveKey']).then(function (km) { return crypto.subtle.deriveKey({ name: 'PBKDF2', salt: salt, iterations: TPA_IT, hash: 'SHA-256' }, km, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']); }); }
+function tpaSeal(o, code, host) {
+    var lic = String(o.lic || ''), packed = new Uint8Array(2), m, ch;
+    if (lic) { m = /^VL1-([A-Z2-7]{6}(?:-[A-Z2-7]{1,6})*)$/.exec(lic); ch = m ? m[1].replace(/-/g, '') : ''; if (!m || tpaGroup(ch) !== m[1]) return Promise.reject(new Error('A licença não tem o formato certo.')); packed = tpaPack5(ch); }
+    var e = function (v) { return encodeURIComponent(String(v || '')).replace(/~/g, '%7E'); };
+    var tail = tpaU8([e(o.term), e(o.name), String(o.flags || '').replace(/[^a-z]/g, '')].join('~')), plain = new Uint8Array(packed.length + tail.length);
+    plain.set(packed); plain.set(tail, packed.length);
+    var x36 = Math.floor(o.exp / 1000).toString(36), salt = crypto.getRandomValues(new Uint8Array(12));
+    return tpaKey(code, salt).then(function (k) { return crypto.subtle.encrypt({ name: 'AES-GCM', iv: salt, additionalData: tpaU8('vlact2|' + String(host).toLowerCase() + '|' + x36) }, k, plain); }).then(function (ct) {
+        var all = new Uint8Array(12 + ct.byteLength), body; all.set(salt); all.set(new Uint8Array(ct), 12);
+        body = ['v2', x36, tpaB64u(all)].join('~');
+        return body + '~' + tpaCrc(body);
+    });
+}
+function tpaAutoName(t) { var m = /\btpa\s*(\d+)\b/i.exec(String(t || '')); return m ? 'TPA ' + m[1] : ('TPA ' + String(t || '').trim()).slice(0, 40); }
 var tpaTimer = 0;
-function tpaStop() { clearInterval(tpaTimer); tpaTimer = 0; $('tp-qr').innerHTML = ''; $('tp-cd').textContent = ''; show('tp-out', false); }
+var tpaHideT = 0, tpaCodeV = '';
+function tpaHideCode() { clearTimeout(tpaHideT); $('tp-code').textContent = '••••• •••••'; $('tp-show').textContent = '👁 Mostrar o código (30 s)'; $('tp-show').dataset.on = ''; }
+function tpaStop() { clearInterval(tpaTimer); tpaTimer = 0; tpaCodeV = ''; tpaHideCode(); $('tp-qr').innerHTML = ''; $('tp-cd').textContent = ''; show('tp-out', false); }
 function tpaDomains(c) { var s = $('tp-dom'); s.innerHTML = ''; (c.domains || []).forEach(function (d) { s.append(h('option', { value: d, text: d })); }); }
 function tpaGo() {
     var c = cur(); if (!c) return; err('tp-err', ''); tpaStop();
@@ -1412,14 +1438,18 @@ function tpaGo() {
     if (+c.max > 0) { var ce = checkSlot(c, kind); if (ce) warn = ' Atenção: ' + ce + ' O TPA ficará «à espera» até haver lugar.'; }
     $('tp-go').disabled = true;
     mkToken(c).then(function (tok) {
-        var exp = Date.now() + 600000, flags = $('tp-cmp').checked ? 'c' : '', p = tpaEnc({ lic: tok, term: term, name: nm, flags: flags, exp: exp }), mode = $('tp-mode').value;
-        var url = mode === 'install' ? TPA_PAGE + '#' + dom + '~' + p : 'https://' + dom + '/pos/ui#vuelux-ativar=' + p;
+        var exp = Date.now() + 600000, flags = $('tp-cmp').checked ? 'c' : '', code = tpaNewCode(), name = nm || tpaAutoName(term);
+        return tpaSeal({ lic: tok, term: term, name: name, flags: flags, exp: exp }, code, dom).then(function (p) { return { exp: exp, code: code, p: p }; });
+    }).then(function (r) {
+        var exp = r.exp, url = TPA_PAGE + '#' + String(dom).toLowerCase() + '~' + r.p;
+        tpaCodeV = r.code; tpaHideCode();
         $('tp-qr').innerHTML = ''; $('tp-qr').append(qrDraw(url, 300)); show('tp-out', true);
-        $('tp-help').textContent = (mode === 'install' ? 'No TPA: abre a câmara, lê o QR e abre o endereço → «1 Instalar o VueLux» → «2 Abrir o POS e ativar».' : 'No TPA (com o VueLux já instalado): lê o QR e abre o endereço; se o Odoo pedir o início de sessão, entra e lê o QR outra vez.') + warn;
+        $('tp-help').textContent = 'No TPA: abre a câmara, lê o QR e abre o endereço → «1 Instalar o VueLux» (só da primeira vez) → «2 Abrir o POS e ativar» → escreve o código.' + warn;
         var tick = function () { var s = Math.max(0, Math.round((exp - Date.now()) / 1000)); if (s <= 0) { tpaStop(); err('tp-err', 'O QR expirou e foi apagado do ecrã. Gera outro se precisares.'); return; } $('tp-cd').textContent = '⏱ Vale mais ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
         tick(); tpaTimer = setInterval(tick, 1000); S.tpaUrl = url;
     }).then(function () { $('tp-go').disabled = false; }, function (e) { $('tp-go').disabled = false; err('tp-err', '✗ Não consegui gerar a licença: ' + (e && e.message || e)); });
 }
+$('tp-show').onclick = function () { if (this.dataset.on) { tpaHideCode(); return; } if (!tpaCodeV) return; $('tp-code').textContent = tpaFmtCode(tpaCodeV); this.textContent = '🙈 Esconder o código'; this.dataset.on = '1'; clearTimeout(tpaHideT); tpaHideT = setTimeout(tpaHideCode, 30000); };
 $('tp-go').onclick = tpaGo; $('tp-hide').onclick = function () { tpaStop(); S.tpaUrl = ''; };
 $('tp-copy').onclick = function () { var b = this, u = S.tpaUrl || ''; if (!u) return; var ok = function () { b.textContent = '✓ Copiado'; setTimeout(function () { b.textContent = '📋 Copiar o endereço'; }, 1800); }; try { navigator.clipboard.writeText(u).then(ok, function () { b.textContent = 'Não deu para copiar'; }); } catch (e) { b.textContent = 'Não deu para copiar'; } };
 
@@ -1841,7 +1871,7 @@ $('v-go').onclick = function () {
     });
 };
 // ---------------------------------------------------------------- versão desta página (7.5.5+): diz qual é, se é a última publicada, e leva à última
-var ADMIN = { ver: '7.5.12', build: '7a1c3e5d', at: '2026-12-16T01:40:00Z', home: 'https://racoosta-byte.github.io/vuelux/admin/' };
+var ADMIN = { ver: '7.5.13', build: '2c7dd3ae', at: '2026-12-16T07:45:00Z', home: 'https://racoosta-byte.github.io/vuelux/admin/' };
 var verTouched = false, verLatest = null, verBusy = false;
 ['keydown', 'input', 'paste'].forEach(function (ev) { try { document.addEventListener(ev, function () { verTouched = true; }, true); } catch (e) {} });
 function verBase() {          // onde está a página principal: a pasta desta página (se vem da Internet) ou o endereço do dono (se vem de um ficheiro)
@@ -1882,7 +1912,7 @@ $('ver-go').onclick = function () { var b = verBase(); location.href = b + '?v='
 verShow('', ['Centro de comando ', Object.assign(document.createElement('b'), { textContent: ADMIN.ver })], 'Esta página: ' + ADMIN.ver + ' · ' + verNice(ADMIN.at) + ' · ' + ADMIN.build.slice(0, 6), false);
 verCheck(true); setInterval(function () { verCheck(false); }, 30 * 60000);
 initLock();
-window.__vlad = { S: S, saveAll: saveAll, statusObj: statusObj, slotsAll: slotsAll, tpaEnc: tpaEnc };
+window.__vlad = { S: S, saveAll: saveAll, statusObj: statusObj, slotsAll: slotsAll, tpaSeal: tpaSeal, tpaNewCode: tpaNewCode };
 })();
 
 </script>
