@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex,nofollow">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
-<title>VueLux · Ativar o TPA</title>
+<title>VueLux · Instalar no TPA</title>
 <style>
 :root{--bg:#f6f4f8;--fg:#1d1a22;--mut:#6a6472;--card:#fff;--bd:#e2dde8;--pri:#6b3f5e;--priT:#fff;--ok:#1d7a46;--bad:#b3261e;--warn:#9a5b00}
 @media (prefers-color-scheme:dark){:root{--bg:#15121a;--fg:#f0edf3;--mut:#a39cae;--card:#201c27;--bd:#342e3d;--pri:#c78bb4;--priT:#1a0f16;--ok:#5fd08e;--bad:#ff8a80;--warn:#ffb74d}}
@@ -37,45 +37,30 @@ a.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
 </head>
 <body>
 <main>
-  <h1>📱 Ativar este TPA no VueLux</h1>
-  <p class="sub">Dois toques e fica pronto. Esta página não guarda nada. O QR vai cifrado: vais precisar do código de 10 dígitos que aparece no ecrã principal.</p>
+  <h1>📱 Pôr o VueLux neste TPA</h1>
+  <p class="sub">Dois passos. Não precisas de escrever nenhuma licença: no fim o ecrã mostra um ID e um código, dizes ao responsável e ele licencia-o à distância.</p>
   <div id="msg" class="msg" hidden></div>
   <div id="info" class="card" hidden>
     <dl class="kv">
       <dt>Restaurante</dt><dd id="i-host"></dd>
-      <dt>Validade</dt><dd id="i-exp"></dd>
     </dl>
   </div>
   <div id="steps" hidden>
     <div class="card step"><div class="n">1</div><div style="flex:1;min-width:0"><h2>Instalar o VueLux</h2><p>Só da primeira vez neste TPA. Abre no Firefox com a extensão Violentmonkey e toca em «Confirmar a instalação».</p><a class="btn alt" id="b-inst" href="https://racoosta-byte.github.io/vuelux/install/vuelux.user.js">Instalar o VueLux</a>
       <div class="links"><a href="https://play.google.com/store/apps/details?id=org.mozilla.firefox" target="_blank" rel="noopener">Instalar o Firefox</a><a href="https://addons.mozilla.org/firefox/addon/violentmonkey/" target="_blank" rel="noopener">Instalar o Violentmonkey</a></div>
       <p class="small">Já tem o VueLux? Passa ao 2.</p></div></div>
-    <div class="card step"><div class="n">2</div><div style="flex:1;min-width:0"><h2>Abrir o POS e ativar</h2><p>O POS pede o código de 10 dígitos do ecrã principal. Se o Odoo pedir o início de sessão, entra e volta a tocar neste botão.</p><a class="btn" id="b-go" href="#">Abrir o POS e ativar</a></div></div>
+    <div class="card step"><div class="n">2</div><div style="flex:1;min-width:0"><h2>Abrir o POS</h2><p>Entra no Odoo como de costume. O VueLux mostra um <b>ID</b> e um <b>código de confirmação</b>: diz os dois ao responsável. Quando ele licenciar, o ecrã arranca sozinho (1–2 minutos).</p><a class="btn" id="b-go" href="#">Abrir o POS</a></div></div>
   </div>
 </main>
 <script>
 (function () {
   'use strict';
   var $ = function (i) { return document.getElementById(i); };
-  function crc(t) { var x = 0x811c9dc5, i; for (i = 0; i < t.length; i++) { x ^= t.charCodeAt(i); x = Math.imul(x, 0x01000193) >>> 0; } return (x >>> 0).toString(36).padStart(7, '0').slice(-6); }
   function say(kind, t) { var m = $('msg'); m.className = 'msg ' + kind; m.textContent = t; m.hidden = false; }
-  var raw = (location.hash || '').replace(/^#/, ''), cut = raw.indexOf('~');
-  var host = cut > 0 ? raw.slice(0, cut) : '', p = cut > 0 ? raw.slice(cut + 1) : '';
-  if (!/^[a-z0-9]([a-z0-9.-]{0,120}[a-z0-9])?(:\d{1,5})?$/i.test(host) || !p) { say('bad', 'Este endereço não tem o código do VueLux. Volta a ler o QR no ecrã do POS.'); return; }
-  var a = p.split('~');
-  if (a.length !== 4 || a[0] !== 'v2') { say('bad', 'O QR não é do VueLux ou está cortado. Lê-o outra vez.'); return; }
-  if (crc(a.slice(0, 3).join('~')) !== a[3]) { say('bad', 'O QR veio com erros (leitura falhada). Lê-o outra vez.'); return; }
-  var exp = parseInt(a[1], 36) * 1000, left = exp - Date.now();
-  if (!(exp > 0) || left <= 0) { say('bad', 'Este QR já expirou (valem 10 minutos). Gera outro no ecrã principal.'); return; }
-  $('i-host').textContent = host;
-  $('info').hidden = false; $('steps').hidden = false;
-  var tick = function () {
-    var s = Math.max(0, Math.round((exp - Date.now()) / 1000));
-    if (s <= 0) { $('steps').hidden = true; say('bad', 'O QR expirou. Gera outro no ecrã principal.'); clearInterval(t); return; }
-    $('i-exp').textContent = 'mais ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
-  };
-  tick(); var t = setInterval(tick, 1000);
-  $('b-go').href = 'https://' + host + '/pos/ui#vuelux-ativar=' + p;
+  var host = (location.hash || '').replace(/^#/, '').toLowerCase();
+  if (!/^[a-z0-9]([a-z0-9.-]{0,120}[a-z0-9])?(:\d{1,5})?$/.test(host)) { say('bad', 'Este endereço não tem o restaurante. Volta a ler o QR no Centro VueLux.'); return; }
+  $('i-host').textContent = host; $('info').hidden = false; $('steps').hidden = false;
+  $('b-go').href = 'https://' + host + '/pos/ui';
   if (!/firefox|fxios/i.test(navigator.userAgent)) say('warn', 'Para instalar o VueLux usa o Firefox (o Chrome do Android não aceita extensões). Se já está instalado noutro navegador, passa ao 2.');
 })();
 </script>
